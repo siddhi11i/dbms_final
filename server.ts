@@ -107,10 +107,14 @@ app.post('/api/forgot-password/send-otp', async (req, res) => {
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiry = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
     
-    await query('UPDATE Users SET otp = ?, otp_expiry = ? WHERE email = ?', [otp, expiry.toISOString(), email]);
+    await query('UPDATE Users SET otp = ?, otp_expiry = ? WHERE email = ?', [otp, expiry, email]);
     
-    // Send email
-    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+    // Check DEV_OTP flag for development mode
+    if (process.env.DEV_OTP === 'true') {
+      console.log(`[DEV MODE] OTP for ${email}: ${otp}`);
+      res.json({ message: 'OTP generated for development', dev_otp: otp });
+    } else {
+      // Production: Send email
       await transporter.sendMail({
         from: '"Petroleum Integrity System" <noreply@petrointegrity.com>',
         to: email,
@@ -119,9 +123,6 @@ app.post('/api/forgot-password/send-otp', async (req, res) => {
         html: `<p>Your One-Time Password (OTP) for password reset is: <b>${otp}</b>.</p><p>It expires in 10 minutes.</p>`
       });
       res.json({ message: 'OTP sent to email' });
-    } else {
-      console.log(`[DEV MODE] OTP for ${email}: ${otp}`);
-      res.json({ message: 'OTP generated and logged (Check server logs in dev)', dev_otp: otp });
     }
   } catch (err: any) {
     console.error('OTP Error:', err);
@@ -131,24 +132,34 @@ app.post('/api/forgot-password/send-otp', async (req, res) => {
 
 app.post('/api/forgot-password/verify-otp', async (req, res) => {
   const { email, otp, new_password } = req.body;
+  
+  if (!email || !otp || !new_password) {
+    return res.status(400).json({ error: 'Email, OTP, and new password are required' });
+  }
+
   try {
-    const results: any = await query('SELECT * FROM Users WHERE email = ?', [email]);
-    if (results.length === 0) return res.status(404).json({ error: 'User not found' });
+    const results: any = await query('SELECT otp, otp_expiry FROM Users WHERE email = ?', [email]);
+    
+    if (results.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
     
     const user = results[0];
+    
     if (user.otp !== otp) {
       return res.status(400).json({ error: 'Invalid OTP' });
     }
     
-    if (new Date(user.otp_expiry) < new Date()) {
-      return res.status(400).json({ error: 'OTP expired' });
+    if (new Date() > new Date(user.otp_expiry)) {
+      return res.status(400).json({ error: 'OTP has expired' });
     }
 
     const hashedPassword = await bcrypt.hash(new_password, 10);
     await query('UPDATE Users SET password_hash = ?, otp = NULL, otp_expiry = NULL WHERE email = ?', [hashedPassword, email]);
+
     res.json({ message: 'Password reset successfully' });
   } catch (err: any) {
-    console.error('Verify error:', err);
+    console.error('Password reset error:', err);
     res.status(500).json({ error: 'Failed to reset password' });
   }
 });

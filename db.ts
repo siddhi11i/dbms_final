@@ -31,9 +31,9 @@ export const query = async (sql: string, params: any[] = []) => {
 };
 
 export async function initializeDatabase() {
-  // 1. Try MySQL first
+  // Connect to MySQL
   try {
-    console.log('Attempting to connect to MySQL...');
+    console.log('Connecting to MySQL...');
     const pool = mysql.createPool({
       host: process.env.MYSQL_HOST || 'localhost',
       user: process.env.MYSQL_USER || 'root',
@@ -42,7 +42,6 @@ export async function initializeDatabase() {
       port: Number(process.env.MYSQL_PORT) || 3306,
       waitForConnections: true,
       connectionLimit: 5,
-      connectTimeout: 2000 // Short timeout for fallback
     });
 
     // Test connection
@@ -51,12 +50,8 @@ export async function initializeDatabase() {
     isUsingMysql = true;
     console.log('✅ Connected to MySQL successfully.');
   } catch (err) {
-    console.log('❌ MySQL connection failed (ECONNREFUSED or similar). Falling back to SQLite for Preview.');
-    console.log('Note: MySQL will work when you run this app LOCALLY with a running MySQL server.');
-    
-    sqliteDb = new Database(dbPath);
-    sqliteDb.pragma('foreign_keys = ON');
-    isUsingMysql = false;
+    console.error('❌ MySQL connection failed:', err);
+    throw new Error('Failed to connect to MySQL. Please ensure MySQL is running and credentials are correct.');
   }
 
   // 2. Initialize Tables (works for both)
